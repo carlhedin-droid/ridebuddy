@@ -133,6 +133,10 @@ dialog.sheetdlg::backdrop{background:rgba(0,0,0,.45)}
 .stoplist input.wmin{width:3.25rem;padding:5px 4px;text-align:center}
 .seg{display:flex;gap:4px;background:var(--tab-bg);border-radius:9px;padding:3px;margin:0 0 12px}
 .seg button{flex:1;font:inherit;font-size:.875rem;font-weight:600;color:var(--muted);background:transparent;border:0;border-radius:6px;padding:6px 8px;cursor:pointer}
+.pc-delta{font-size:.8125rem;color:var(--muted)}
+.pc-delta b{color:var(--ink)}
+.pc.last .pc-lab{color:var(--late)}
+.pc-first .badge.b{background:var(--bus)}
 .seg button[aria-pressed="true"]{background:var(--surface);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.12)}
 .dep.plan .dest-meta{flex-wrap:wrap;white-space:normal;row-gap:2px}
 .dep.plan.best{background:color-mix(in srgb,var(--ok) 9%,transparent)}
@@ -306,7 +310,7 @@ ol.plans{list-style:none;margin:0;padding:0}
         localStorage.setItem("ride_used", "1");
       }
       const t = p.get("t");
-      history.replaceState(null, "", location.pathname + location.search + (t === "ut" || t === "hem" || t === "jobb" ? "#" + t : ""));
+      history.replaceState(null, "", location.pathname + location.search + (t === "ut" || t === "hem" || t === "jobb" || t === "har" ? "#" + t : ""));
     }catch(e){}
   }
 
@@ -398,15 +402,16 @@ ol.plans{list-style:none;margin:0;padding:0}
 
   // ---------- SL ----------
   const cache = {};                 // site-id → {dep, dev, tot, err}
-  const last = {ut:0, hem:0, jobb:0};
+  const last = {ut:0, hem:0, jobb:0, har:0};
   let tab = pickTab();
-  let hemMode = tab === "jobb" ? "jobb" : "hem";   // senaste läget inom Hemresa
+  let hemMode = tab === "ut" ? "hem" : tab;   // senaste läget inom Hemresa
   let busy = false;
 
   function pickTab(){
     const h = (location.hash || "").replace("#","");
-    if(h === "ut" || h === "hem" || h === "jobb") return h;
+    if(h === "ut" || h === "hem" || h === "jobb" || h === "har") return h;
     const now = new Date(), hr = now.getHours(), wd = now.getDay() >= 1 && now.getDay() <= 5;
+    if(hr >= 20 || hr < 4) return "har";      // kväll/natt: troligen ute i stan
     if(hr < 12) return "ut";
     return cfg.work && wd && hr < 19 ? "jobb" : "hem";
   }
@@ -431,6 +436,7 @@ ol.plans{list-style:none;margin:0;padding:0}
   }
 
   function tabIds(t){
+    if(t === "har") return [];
     const stops = t === "ut" ? cfg.ut : t === "hem" ? cfg.hem : cfg.work ? cfg.hem.concat(cfg.work) : [];
     return [...new Set(stops.map(s => s.id).concat(HUB.id))];
   }
@@ -440,6 +446,7 @@ ol.plans{list-style:none;margin:0;padding:0}
     const t = tab;
     busy = true; setStatus("busy");
     try{
+      if(t === "har"){ await refreshHar(); last[t] = Date.now(); $("notice").hidden = true; return; }
       const ids = tabIds(t);
       const res = await Promise.all(ids.map(async id => {
         try{ return await departures(id); }
@@ -553,6 +560,79 @@ ol.plans{list-style:none;margin:0;padding:0}
     return out.sort((a, b) => new Date(a.e) - new Date(b.e));
   }
 
+  // ---------- Härifrån: reseplaneraren från mobilens position ----------
+  const TRIPS = "https://journeyplanner.integration.sl.se/v2/trips?calc_number_of_trips=3&type_origin=coord&type_destination=any";
+  const har = {pos:null, place:"", plans:null, err:"", posErr:""};
+  const gid = id => "9091001000" + String(id).padStart(6, "0");
+  const pad2 = n => String(n).padStart(2, "0");
+  function getPos(){
+    return new Promise((ok, no) => {
+      if(!navigator.geolocation) return no(new Error("nogeo"));
+      navigator.geolocation.getCurrentPosition(p => ok({lat:p.coords.latitude, lon:p.coords.longitude}), e => no(e), {enableHighAccuracy:false, timeout:12000, maximumAge:60000});
+    });
+  }
+  const legDep = l => new Date(l.origin.departureTimeEstimated || l.origin.departureTimePlanned);
+  const legArr = l => new Date(l.destination.arrivalTimeEstimated || l.destination.arrivalTimePlanned);
+  const isWalkLeg = l => !l.transportation || !l.transportation.product || l.transportation.product.class >= 99;
+  function mapJourney(j, stop){
+    const legs = j.legs || []; if(!legs.length) return null;
+    const tr = legs.filter(l => !isWalkLeg(l));
+    const leave = legDep(legs[0]), arriveStop = legArr(legs[legs.length - 1]);
+    if(!tr.length) return {stop, walkOnly:true, leave, arriveStop};
+    let maxWait = 0;
+    for(let i = 1; i < tr.length; i++) maxWait = Math.max(maxWait, (legDep(tr[i]) - legArr(tr[i-1]))/60000);
+    const f = tr[0], lb = tr[tr.length - 1];
+    const u = cfg.ut.find(x => x.id === stop.id), lastWalk = u && +u.w ? +u.w : 0;
+    const name = l => l.transportation.disassembledName || l.transportation.number || "";
+    return {stop, leave, arriveStop, home:new Date(arriveStop.getTime() + lastWalk*60000), lastWalk, maxWait,
+      f:{l:name(f), cls:f.transportation.product.class, from:String(f.origin.name || "").split(",")[0], dep:legDep(f), live:!!f.origin.departureTimeEstimated},
+      // för Skjuts: sista bussen hem
+      ride:{l:name(lb), e:legDep(lb).toISOString(), alight:stop, at:arriveStop, live:!!lb.destination.arrivalTimeEstimated},
+      place:String(legs[0].origin.name || "").split(",").reverse()[0].trim()};
+  }
+  async function tripsTo(pos, stop, after){
+    let u = TRIPS + "&name_origin=" + pos.lon.toFixed(5) + ":" + pos.lat.toFixed(5) + ":WGS84[dd.ddddd]&name_destination=" + gid(stop.id);
+    if(after) u += "&itd_date=" + after.getFullYear() + pad2(after.getMonth()+1) + pad2(after.getDate()) + "&itd_time=" + pad2(after.getHours()) + pad2(after.getMinutes());
+    const r = await fetch(u);
+    if(!r.ok) throw new Error("SL " + r.status);
+    const j = await r.json();
+    return (j.journeys || []).map(x => mapJourney(x, stop)).filter(Boolean);
+  }
+  async function refreshHar(){
+    try{ har.pos = await getPos(); har.posErr = ""; }
+    catch(e){ if(!har.pos){ har.posErr = e && e.code === 1 ? "denied" : "fail"; har.plans = null; return; } }
+    const stops = cfg.hem.filter(x => !x.r).slice(0, 3);
+    try{
+      const lists = await Promise.all(stops.map(async st => {
+        const a = await tripsTo(har.pos, st);
+        const lastLeave = a.filter(x => !x.walkOnly).map(x => x.leave).sort((x, y) => y - x)[0];
+        const b = lastLeave ? await tripsTo(har.pos, st, new Date(lastLeave.getTime() + 60000)).catch(() => []) : [];
+        return a.concat(b);
+      }));
+      const all = lists.flat();
+      har.place = (all.find(x => x.place) || {}).place || "";
+      har.plans = all; har.err = "";
+    }catch(e){ har.err = e.message || "fel"; }
+  }
+  function harPlans(){
+    if(!har.plans) return null;
+    const now = Date.now();
+    if(har.plans.some(p => p.walkOnly)) return {near:true, list:[]};
+    const prio = st => cfg.hem.filter(x => !x.r).findIndex(x => x.id === st.id);
+    const seen = new Set();
+    let list = har.plans.filter(p => p.leave.getTime() >= now - 90000).filter(p => {
+      const k = p.leave.getTime() + "|" + p.home.getTime() + "|" + p.stop.id; if(seen.has(k)) return false; seen.add(k); return true;
+    }).map(p => Object.assign({}, p, {prio:prio(p.stop), total:Math.round((p.home - p.leave)/60000)}));
+    list = list.filter(p => !list.some(q => q !== p && q.leave >= p.leave && q.home <= p.home && q.prio <= p.prio &&
+      (q.leave > p.leave || q.home < p.home || q.prio < p.prio)));
+    list.sort((a, b) => a.leave - b.leave);
+    const best = Math.min(...list.map(p => p.total));
+    list.forEach(p => { p.night = p.maxWait > 45 || p.total > Math.max(150, best + 60); });
+    const good = list.filter(p => !p.night);
+    const night = list.find(p => p.night && (!good.length || p.leave > good[good.length-1].leave));
+    return {list:good, night};
+  }
+
   function goState(tr){
     const w = +cfg.work.w;
     const left = (new Date(tr.e) - Date.now())/60000 - w;
@@ -594,13 +674,13 @@ ol.plans{list-style:none;margin:0;padding:0}
   const lineList = deps => [...new Set(deps.map(d => d.l))].sort((a,b) => a.localeCompare(b, "sv", {numeric:true})).join(" · ");
 
   function render(){
-    $("eyebrow").textContent = tab === "ut" ? "Bussar mot" : tab === "jobb" ? (cfg.work ? "Hem från jobbet via" : "Hemresa") : "Bussar hem från";
-    $("heading").textContent = tab === "jobb" ? (cfg.work ? cfg.work.n : "Från jobbet") : "Brommaplan";
-    $("hemSub").textContent = tab === "jobb" ? "Från jobbet" : "Från Brommaplan";
+    $("eyebrow").textContent = tab === "ut" ? "Bussar mot" : tab === "jobb" ? (cfg.work ? "Hem från jobbet via" : "Hemresa") : tab === "har" ? "Hemresa från" : "Bussar hem från";
+    $("heading").textContent = tab === "jobb" ? (cfg.work ? cfg.work.n : "Från jobbet") : tab === "har" ? (har.place || "Där du är") : "Brommaplan";
+    $("hemSub").textContent = tab === "jobb" ? "Från jobbet" : tab === "har" ? "Härifrån" : "Från Brommaplan";
     $("utSub").textContent = cfg.ut.map(s => s.n).join(" · ");
-    document.querySelectorAll(".tab").forEach(b => b.setAttribute("aria-selected", b.dataset.key === (tab === "jobb" ? "hem" : tab) ? "true" : "false"));
+    document.querySelectorAll(".tab").forEach(b => b.setAttribute("aria-selected", b.dataset.key === (tab === "ut" ? "ut" : "hem") ? "true" : "false"));
     const board = $("board"); board.textContent = "";
-    board.setAttribute("aria-labelledby", "tab-" + (tab === "jobb" ? "hem" : tab));
+    board.setAttribute("aria-labelledby", "tab-" + (tab === "ut" ? "ut" : "hem"));
 
     if(!store.get("bv_cfg")){
       const h = el("p", "hint"); h.style.borderLeftColor = "var(--bus)";
@@ -608,16 +688,16 @@ ol.plans{list-style:none;margin:0;padding:0}
       const t = el("span"); t.append(el("b", "", "Bor du någon annanstans? "), document.createTextNode("Tryck på ⚙️ och välj dina egna hållplatser."));
       h.append(t); board.appendChild(h);
     }
-    if(tab !== "ut" && (cfg.work || tab === "jobb")){
+    if(tab !== "ut"){
       const seg = el("div", "seg"); seg.setAttribute("role", "group"); seg.setAttribute("aria-label", "Hemresa från");
-      [["jobb", "Från jobbet"], ["hem", "Från Brommaplan"]].forEach(([k, txt]) => {
+      [["jobb", "Från jobbet"], ["har", "Härifrån"], ["hem", "Från Brommaplan"]].filter(([k]) => k !== "jobb" || cfg.work || tab === "jobb").forEach(([k, txt]) => {
         const b = el("button", "", txt); b.type = "button"; b.setAttribute("aria-pressed", tab === k ? "true" : "false");
         b.onclick = () => { if(tab === k) return; tab = hemMode = k; render(); setStatus(); if(tabIds(tab).some(id => !cache[id]) || !last[tab] || Date.now() - last[tab] > 30000) refresh(); };
         seg.append(b);
       });
       board.appendChild(seg);
     }
-    if(tab === "ut") renderUt(board); else if(tab === "jobb") renderJobb(board); else renderHem(board);
+    if(tab === "ut") renderUt(board); else if(tab === "jobb") renderJobb(board); else if(tab === "har") renderHar(board); else renderHem(board);
     flushLearn();
   }
 
@@ -701,6 +781,64 @@ ol.plans{list-style:none;margin:0;padding:0}
       sec.appendChild(ol);
     }
     board.appendChild(sec);
+  }
+
+  function renderHar(board){
+    const sec = section("Hur länge kan du stanna?", "");
+    const msg = t => sec.appendChild(el("div", "empty", t));
+    const r = harPlans();
+    if(har.posErr === "denied") msg("Busbuddy behöver din position för att räkna resan härifrån. Tillåt platsåtkomst för sidan i webbläsarens inställningar och tryck Uppdatera.");
+    else if(har.posErr) msg("Kunde inte hämta din position. Tryck Uppdatera.");
+    else if(har.err && !r) msg("SL:s reseplanerare svarade inte. Tryck Uppdatera om en stund.");
+    else if(!r) msg("Hämtar din position och resor hem…");
+    else if(r.near) msg("Du är så nära hemma att det går fortare att gå.");
+    else if(!r.list.length && !r.night) msg("Hittar ingen resa hem härifrån just nu.");
+    else {
+      const ol = el("ol", "plans");
+      r.list.slice(0, 5).forEach((p, i, arr) => ol.appendChild(harCard(p, i, arr[i-1], i === arr.length - 1 && !!r.night)));
+      sec.appendChild(ol);
+      if(r.night){
+        const w = el("p", "hint"); w.style.borderLeftColor = "var(--late)"; w.style.margin = "0";
+        w.append(el("span", "", "🌙"));
+        const t = el("span");
+        t.append(el("b", "", r.list.length ? "Missar du " + hm(r.list[r.list.length-1].leave) + " " : "Inga bra resor kvar i kväll. "),
+          document.createTextNode("blir nästa resa hemma först " + hm(r.night.home) + " (" + Math.floor(r.night.total/60) + " h " + (r.night.total % 60) + " min). Dags för taxi eller skjuts."));
+        w.append(t); sec.appendChild(w);
+      }
+    }
+    board.appendChild(sec);
+  }
+
+  function harCard(p, i, prev, isLast){
+    const li = el("li", "pc" + (i === 0 ? " best" : "") + (isLast ? " last" : ""));
+    const left = Math.round((p.leave - Date.now())/60000);
+    const top = el("div", "pc-top");
+    const L = el("div");
+    L.append(el("span", "pc-lab", isLast ? "Sista smidiga – gå" : i === 0 ? "Gå härifrån" : "Eller stanna, gå"), el("div", "pc-big", left <= 0 ? "Nu" : hm(p.leave)));
+    const sub = el("div", "pc-sub");
+    if(left > 0) sub.append(document.createTextNode("om "), el("b", "", left >= 60 ? Math.floor(left/60) + " h " + (left % 60) + " min" : left + " min"));
+    else sub.textContent = "Gå direkt";
+    L.append(sub);
+    const R = el("div", "pc-tot");
+    const tb = el("div", "pc-big", String(p.total)); tb.append(el("small", "", "min"));
+    const rs = el("div", "pc-sub"); rs.append(document.createTextNode(p.lastWalk ? "hemma " : "framme "), el("b", "", hm(p.home)));
+    rs.title = p.stop.n + " " + hm(p.arriveStop) + (p.lastWalk ? " + " + p.lastWalk + " min promenad" : "");
+    R.append(el("span", "pc-lab", "Restid"), tb, rs);
+    top.append(L, R); li.append(top);
+    if(prev){
+      const d = el("div", "pc-delta");
+      const stay = Math.round((p.leave - prev.leave)/60000), later = Math.round((p.home - prev.home)/60000);
+      d.append(document.createTextNode("En öl till: "), el("b", "", "+" + stay + " min"), document.createTextNode(" här, hemma "), el("b", "", "+" + later + " min"), document.createTextNode(" senare"));
+      li.append(d);
+    }
+    const first = el("div", "pc-first");
+    const mode = p.f.cls === 2 ? "t" : p.f.cls === 5 ? "b" : "";
+    first.append(el("span", "badge " + mode, (p.f.cls === 2 ? "T" : "") + p.f.l), document.createTextNode(" " + p.f.from + " "), el("b", "tm", hm(p.f.dep)));
+    const foot = el("div", "pc-foot"); foot.style.justifyContent = "space-between"; foot.style.alignItems = "center"; foot.append(first);
+    const b = el("button", "", "🚗 Skjuts"); b.type = "button"; b.onclick = () => openRide(p.ride);
+    b.setAttribute("aria-label", "Be om skjuts från " + p.stop.n);
+    foot.append(b); li.append(foot);
+    return li;
   }
 
   function planCard(p, best){
@@ -963,7 +1101,7 @@ ol.plans{list-style:none;margin:0;padding:0}
 
   // ---------- Händelser ----------
   document.querySelectorAll(".tab").forEach(b => b.addEventListener("click", () => {
-    tab = b.dataset.key === "hem" && cfg.work ? hemMode : b.dataset.key; render(); setStatus();
+    tab = b.dataset.key === "hem" ? (hemMode === "jobb" && !cfg.work ? "hem" : hemMode) : b.dataset.key; render(); setStatus();
     const missing = tabIds(tab).some(id => !cache[id]);
     if(missing || !last[tab] || Date.now() - last[tab] > 30000) refresh();
   }));
