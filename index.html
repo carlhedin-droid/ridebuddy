@@ -441,8 +441,9 @@ ol.plans{list-style:none;margin:0;padding:0}
     return [...new Set(stops.map(s => s.id).concat(HUB.id))];
   }
 
+  let again = false;
   async function refresh(){
-    if(busy) return;
+    if(busy){ again = true; return; }
     const t = tab;
     busy = true; setStatus("busy");
     try{
@@ -463,6 +464,7 @@ ol.plans{list-style:none;margin:0;padding:0}
       if(allErr) $("notice").textContent = "Kunde inte nå SL. Kontrollera uppkopplingen och tryck Uppdatera.";
     }finally{
       busy = false; render(); setStatus();
+      if(again){ again = false; if(tab !== t) refresh(); }
     }
   }
 
@@ -620,14 +622,19 @@ ol.plans{list-style:none;margin:0;padding:0}
     if(har.plans.some(p => p.walkOnly)) return {near:true, list:[]};
     const prio = st => cfg.hem.filter(x => !x.r).findIndex(x => x.id === st.id);
     const seen = new Set();
-    let list = har.plans.filter(p => p.leave.getTime() >= now - 90000).filter(p => {
-      const k = p.leave.getTime() + "|" + p.home.getTime() + "|" + p.stop.id; if(seen.has(k)) return false; seen.add(k); return true;
-    }).map(p => Object.assign({}, p, {prio:prio(p.stop), total:Math.round((p.home - p.leave)/60000)}));
+    const mf = d => new Date(Math.floor(d.getTime()/60000)*60000);   // jämför på hela minuter
+    let list = har.plans.filter(p => p.leave.getTime() >= now - 90000)
+      .map(p => Object.assign({}, p, {leave:mf(p.leave), home:mf(p.home), prio:prio(p.stop)}))
+      .filter(p => { const k = p.leave.getTime() + "|" + p.home.getTime(); if(seen.has(k)) return false; seen.add(k); return true; })
+      .map(p => Object.assign(p, {total:Math.round((p.home - p.leave)/60000)}));
     list = list.filter(p => !list.some(q => q !== p && q.leave >= p.leave && q.home <= p.home && q.prio <= p.prio &&
       (q.leave > p.leave || q.home < p.home || q.prio < p.prio)));
     list.sort((a, b) => a.leave - b.leave);
     const best = Math.min(...list.map(p => p.total));
     list.forEach(p => { p.night = p.maxWait > 45 || p.total > Math.max(150, best + 60); });
+    // Stort glapp (> 90 min) mellan två resor = kvällens sista har gått; resten är morgontrafik.
+    let cut = false;
+    list.forEach((p, i) => { if(!cut && i && !list[i-1].night && p.leave - list[i-1].leave > 90*60000) cut = true; if(cut) p.night = true; });
     const good = list.filter(p => !p.night);
     const night = list.find(p => p.night && (!good.length || p.leave > good[good.length-1].leave));
     return {list:good, night};
@@ -802,7 +809,9 @@ ol.plans{list-style:none;margin:0;padding:0}
         w.append(el("span", "", "🌙"));
         const t = el("span");
         t.append(el("b", "", r.list.length ? "Missar du " + hm(r.list[r.list.length-1].leave) + " " : "Inga bra resor kvar i kväll. "),
-          document.createTextNode("blir nästa resa hemma först " + hm(r.night.home) + " (" + Math.floor(r.night.total/60) + " h " + (r.night.total % 60) + " min). Dags för taxi eller skjuts."));
+          document.createTextNode(r.night.leave - Date.now() > 3*3600000 || r.night.maxWait <= 45
+            ? "går nästa resa härifrån först " + hm(r.night.leave) + " (hemma " + hm(r.night.home) + "). Då blir det taxi eller skjuts."
+            : "blir du hemma först " + hm(r.night.home) + " – väntan över natten. Då blir det taxi eller skjuts."));
         w.append(t); sec.appendChild(w);
       }
     }
