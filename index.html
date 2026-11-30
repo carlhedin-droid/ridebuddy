@@ -267,16 +267,6 @@ ol.plans{list-style:none;margin:0;padding:0}
       <div><input id="addHem" type="search" placeholder="Lägg till hållplats…" autocomplete="off"><ul class="hits" id="hitsHem"></ul></div>
     </section>
 
-    <section class="set-sec" id="secWork">
-      <span class="sheet-label">Arbetsplats</span>
-      <label class="sheet-label" for="setPlace" style="text-transform:none;letter-spacing:0">Namn eller adress</label>
-      <input id="setPlace" autocomplete="off" placeholder="T.ex. PwC, Torsgatan 21">
-      <label class="sheet-label" for="addWork" style="text-transform:none;letter-spacing:0;margin-top:4px">Station du åker från</label>
-      <p class="set-help">T.ex. S:t Eriksplan. Fyll i gångtid från arbetsplatsen till perrongen (min) så visar <b>Hemresa → Från jobbet</b> när du ska gå för att hinna bussen hem med så kort väntan som möjligt.</p>
-      <ol class="stoplist" id="setWork"></ol>
-      <div><input id="addWork" type="search" placeholder="Sök station…" autocomplete="off"><ul class="hits" id="hitsWork"></ul></div>
-    </section>
-
     <section class="set-sec">
       <label class="sheet-label" for="setWalk">Gångtid till bussen på Brommaplan</label>
       <p class="set-help"><input id="setWalk" type="number" min="0" max="20" step="1" inputmode="numeric"> minuter från tunnelbanan. Springer man tar det halva tiden.</p>
@@ -332,7 +322,7 @@ ol.plans{list-style:none;margin:0;padding:0}
         localStorage.setItem("ride_used", "1");
       }
       const t = p.get("t");
-      history.replaceState(null, "", location.pathname + location.search + (t === "ut" || t === "hem" || t === "jobb" || t === "har" ? "#" + t : ""));
+      history.replaceState(null, "", location.pathname + location.search + (t === "ut" || t === "hem" || t === "har" ? "#" + t : ""));
     }catch(e){}
   }
 
@@ -348,8 +338,7 @@ ol.plans{list-style:none;margin:0;padding:0}
   const DEFAULT = {
     ut:  [{n:"Sandudden", id:3080}, {n:"Sanduddens vägskäl", id:3081}, {n:"Träkvista", id:3065}, {n:"Träkvista idrottsplats", id:3069}],
     hem: [{n:"Sandudden", id:3080}, {n:"Sanduddens vägskäl", id:3081}, {n:"Träkvista", id:3065}, {n:"Träkvista idrottsplats", id:3069}, {n:"Ekvägen", id:3047, r:1}],
-    walk: 4, me: "", to: "", phone: "", place: "",
-    work: null                    // {id, n, w}: station nära jobbet och gångtid dit (min)
+    walk: 4, me: "", to: "", phone: ""
   };
 
   const $ = id => document.getElementById(id);
@@ -380,8 +369,8 @@ ol.plans{list-style:none;margin:0;padding:0}
       }
     }
     c.walk = Number.isFinite(+c.walk) ? Math.max(0, +c.walk) : DEFAULT.walk;
-    ["me","to","phone","place"].forEach(k => { if(typeof c[k] !== "string") c[k] = ""; });
-    c.work = c.work && +c.work.id > 0 && typeof c.work.n === "string" ? {id:+c.work.id, n:c.work.n, w:Math.max(0, +c.work.w || 0)} : null;
+    ["me","to","phone"].forEach(k => { if(typeof c[k] !== "string") c[k] = ""; });
+    delete c.work; delete c.place;   // Från jobbet ersatt av Härifrån
     return c;
   }
   let cfg = loadCfg();
@@ -424,18 +413,19 @@ ol.plans{list-style:none;margin:0;padding:0}
 
   // ---------- SL ----------
   const cache = {};                 // site-id → {dep, dev, tot, err}
-  const last = {ut:0, hem:0, jobb:0, har:0};
+  const last = {ut:0, hem:0, har:0};
   let tab = pickTab();
   let hemMode = tab === "ut" ? "hem" : tab;   // senaste läget inom Hemresa
   let busy = false;
 
   function pickTab(){
     const h = (location.hash || "").replace("#","");
-    if(h === "ut" || h === "hem" || h === "jobb" || h === "har") return h;
+    if(h === "ut" || h === "hem" || h === "har") return h;
+    if(h === "jobb") return "har";
     const now = new Date(), hr = now.getHours(), wd = now.getDay() >= 1 && now.getDay() <= 5;
     if(hr >= 20 || hr < 4) return "har";      // kväll/natt: troligen ute i stan
     if(hr < 12) return "ut";
-    return cfg.work && wd && hr < 19 ? "jobb" : "hem";
+    return wd ? "har" : "hem";
   }
 
   async function departures(id){
@@ -459,7 +449,7 @@ ol.plans{list-style:none;margin:0;padding:0}
 
   function tabIds(t){
     if(t === "har") return [];
-    const stops = t === "ut" ? cfg.ut : t === "hem" ? cfg.hem : cfg.work ? cfg.hem.concat(cfg.work) : [];
+    const stops = t === "ut" ? cfg.ut : cfg.hem;
     return [...new Set(stops.map(s => s.id).concat(HUB.id))];
   }
 
@@ -564,26 +554,6 @@ ol.plans{list-style:none;margin:0;padding:0}
     return out;
   }
 
-  // Från jobbet: tåg (eller buss) från jobbstationen som når Brommaplan, kopplat till
-  // bussarna hem. För varje buss väljs det sista tåget man hinner byta från = kortast väntan.
-  function jobTrips(){
-    const w = cfg.work, c = w && cache[w.id], hub = cache[HUB.id];
-    if(!c || c.err || !hub || hub.err) return null;
-    const out = [];
-    c.dep.filter(upcoming).forEach(d => {
-      if(d.st === "CANCELLED") return;
-      const k = "w|" + w.id + "|" + d.l + "|" + d.dir;
-      const h = d.j ? hub.dep.find(x => sameTrip(x, d) && later(x, d) && new Date(x.e) - new Date(d.e) < 60*60000) : null;
-      if(h){
-        teach(k, Math.round((new Date(h.e) - new Date(d.e))/60000));
-        out.push(Object.assign({}, d, {arr:new Date(h.e), live:true}));
-      } else if(typeof learn[k] === "number" && minutesUntil(d.e) > 30){
-        out.push(Object.assign({}, d, {arr:new Date(new Date(d.e).getTime() + learn[k]*60000), live:false}));
-      }
-    });
-    return out.sort((a, b) => new Date(a.e) - new Date(b.e));
-  }
-
   // ---------- Härifrån: reseplaneraren från mobilens position ----------
   const TRIPS = "https://journeyplanner.integration.sl.se/v2/trips?calc_number_of_trips=3&type_origin=coord&type_destination=any";
   const har = {pos:null, place:"", plans:null, err:"", posErr:""};
@@ -662,36 +632,6 @@ ol.plans{list-style:none;margin:0;padding:0}
     return {list:good, night};
   }
 
-  function goState(tr){
-    const w = +cfg.work.w;
-    const left = (new Date(tr.e) - Date.now())/60000 - w;
-    const leaveAt = new Date(new Date(tr.e).getTime() - w*60000);
-    if(left > 1) return {k:"walk", txt:"Gå " + hm(leaveAt), left, leaveAt};
-    if(left > -0.5) return {k:"run", txt:"Gå nu", left, leaveAt};
-    if(w && left > -w/2) return {k:"run", txt:"Spring", left, leaveAt};
-    return {k:"miss", txt:"Hinner inte", left, leaveAt};
-  }
-
-  function jobPlans(){
-    const trips = jobTrips(), buses = hemDeps();
-    if(!trips || !buses) return null;
-    const prio = s => { const ord = cfg.hem.filter(x => !x.r).concat(cfg.hem.filter(x => x.r)); return ord.findIndex(x => x.id === s.id); };
-    const plans = [];
-    buses.forEach(b => {
-      if(b.st === "CANCELLED" || b.reserve) return;          // bara ordinarie hållplatser, inte reserv
-      const okTrips = trips.filter(t => t.arr.getTime() + cfg.walk*60000 <= new Date(b.e).getTime());
-      const tr = okTrips[okTrips.length - 1];
-      if(!tr) return;
-      const gs = goState(tr);
-      if(gs.k === "miss") return;
-      plans.push(Object.assign({}, b, {tr, gs, wait:Math.max(0, Math.round((new Date(b.e) - tr.arr)/60000 - cfg.walk)), prio:prio(b.alight)}));
-    });
-    // Ta bort alternativ där ett annat låter en gå lika sent eller senare och ändå komma fram lika tidigt till en lika bra hållplats.
-    const best = plans.filter(p => !plans.some(q => q !== p && q.gs.leaveAt >= p.gs.leaveAt && q.at <= p.at && q.prio <= p.prio &&
-      (q.gs.leaveAt > p.gs.leaveAt || q.at < p.at || q.prio < p.prio || new Date(q.e) < new Date(p.e))));
-    return best.sort((a, b) => a.gs.leaveAt - b.gs.leaveAt || a.at - b.at);
-  }
-
   function reachState(d){
     const mg = (new Date(d.e) - Date.now())/60000, w = cfg.walk;
     if(!w) return null;
@@ -703,9 +643,9 @@ ol.plans{list-style:none;margin:0;padding:0}
   const lineList = deps => [...new Set(deps.map(d => d.l))].sort((a,b) => a.localeCompare(b, "sv", {numeric:true})).join(" · ");
 
   function render(){
-    $("eyebrow").textContent = tab === "ut" ? "Bussar mot" : tab === "jobb" ? (cfg.work ? "Hem från jobbet via" : "Hemresa") : tab === "har" ? "Hemresa från" : "Bussar hem från";
-    $("heading").textContent = tab === "jobb" ? (cfg.work ? cfg.work.n : "Från jobbet") : tab === "har" ? (har.place || "Där du är") : "Brommaplan";
-    $("hemSub").textContent = tab === "jobb" ? "Från jobbet" : tab === "har" ? "Härifrån" : "Från Brommaplan";
+    $("eyebrow").textContent = tab === "ut" ? "Bussar mot" : tab === "har" ? "Hemresa från" : "Bussar hem från";
+    $("heading").textContent = tab === "har" ? (har.place || "Där du är") : "Brommaplan";
+    $("hemSub").textContent = tab === "har" ? "Härifrån" : "Från Brommaplan";
     $("utSub").textContent = cfg.ut.map(s => s.n).join(" · ");
     document.querySelectorAll(".tab").forEach(b => b.setAttribute("aria-selected", b.dataset.key === (tab === "ut" ? "ut" : "hem") ? "true" : "false"));
     const board = $("board"); board.textContent = "";
@@ -719,14 +659,14 @@ ol.plans{list-style:none;margin:0;padding:0}
     }
     if(tab !== "ut"){
       const seg = el("div", "seg"); seg.setAttribute("role", "group"); seg.setAttribute("aria-label", "Hemresa från");
-      [["jobb", "Från jobbet"], ["har", "Härifrån"], ["hem", "Från Brommaplan"]].filter(([k]) => k !== "jobb" || cfg.work || tab === "jobb").forEach(([k, txt]) => {
+      [["har", "Härifrån"], ["hem", "Från Brommaplan"]].forEach(([k, txt]) => {
         const b = el("button", "", txt); b.type = "button"; b.setAttribute("aria-pressed", tab === k ? "true" : "false");
         b.onclick = () => { if(tab === k) return; tab = hemMode = k; render(); setStatus(); if(tabIds(tab).some(id => !cache[id]) || !last[tab] || Date.now() - last[tab] > 30000) refresh(); };
         seg.append(b);
       });
       board.appendChild(seg);
     }
-    if(tab === "ut") renderUt(board); else if(tab === "jobb") renderJobb(board); else if(tab === "har") renderHar(board); else renderHem(board);
+    if(tab === "ut") renderUt(board); else if(tab === "har") renderHar(board); else renderHem(board);
     flushLearn();
   }
 
@@ -784,39 +724,6 @@ ol.plans{list-style:none;margin:0;padding:0}
     board.appendChild(rsec);
   }
 
-  function renderJobb(board){
-    if(!cfg.work){
-      const h = el("p", "hint"); h.style.borderLeftColor = "var(--bus)"; h.append(el("span", "", "🏢"));
-      const t = el("span"); t.append(el("b", "", "Var jobbar du? "), document.createTextNode("Välj stationen närmast jobbet och hur lång tid det tar att gå dit, så visar Busbuddy när du ska gå för att få en smidig resa hem."));
-      const b = el("button", "act", "Ställ in"); b.type = "button"; b.onclick = () => openSettings("secWork");
-      h.append(t, b); board.appendChild(h);
-      return;
-    }
-    if(!cfg.work.w){
-      const h = el("p", "hint"); h.style.borderLeftColor = "var(--accent)"; h.append(el("span", "", "🚶"));
-      const t = el("span"); t.append(el("b", "", "Hur långt har du till " + cfg.work.n + "? "), document.createTextNode("Fyll i gångtiden så visar appen när du ska gå från jobbet."));
-      const b = el("button", "act", "Ställ in"); b.type = "button"; b.onclick = () => openSettings("secWork");
-      h.append(t, b); board.appendChild(h);
-    }
-    const wc = cache[cfg.work.id], hub = cache[HUB.id];
-    const plans = jobPlans();
-    const sec = section("Smidigast hem" + (cfg.place ? " från " + cfg.place.split(",")[0].trim() : ""), "");
-    if(!wc || !hub) sec.appendChild(el("div", "empty", "Hämtar…"));
-    else if(wc.err || hub.err) sec.appendChild(el("div", "empty", "SL svarade inte för " + (wc.err ? cfg.work.n : "Brommaplan") + ". Tryck Uppdatera om en stund."));
-    else if(!plans || !plans.length) sec.appendChild(el("div", "empty", "Hittar ingen resa via Brommaplan till " + cfg.hem.filter(s => !s.r).map(s => s.n).join(", ") + " de närmaste " + FORECAST_MIN + " minuterna."));
-    else {
-      const ol = el("ol", "plans");
-      sec.appendChild(cardHead());
-      const shown = plans.slice(0, 4);
-      const jt = p => { const u = cfg.ut.find(s => s.id === p.alight.id), w = u && +u.w ? +u.w : 0; return Math.round((p.at.getTime() + w*60000 - p.gs.leaveAt)/60000); };
-      grade(shown, jt, p => p.wait);
-      shown.forEach((p, i) => ol.appendChild(planCard(p, i === 0)));
-      sec.appendChild(ol);
-    }
-    board.appendChild(sec);
-  }
-
-  // Smidighet: grönt/gult/rött utifrån extra restid mot snabbaste alternativet och längsta väntan vid byte.
   function grade(list, tot, wait){
     if(!list.length) return;
     const best = Math.min(...list.map(tot));
@@ -893,18 +800,9 @@ ol.plans{list-style:none;margin:0;padding:0}
       onRide:() => openRide(p.ride)});
   }
 
-  function planCard(p, best){
-    const u = cfg.ut.find(s => s.id === p.alight.id), lastWalk = u && +u.w ? +u.w : 0;
-    const home = new Date(p.at.getTime() + lastWalk*60000);
-    return simpleCard({leave:p.gs.leaveAt, run:p.gs.txt === "Spring", home, total:Math.round((home - p.gs.leaveAt)/60000), sm:p.sm, star:p.star,
-      homeTitle:"Buss " + p.l + " till " + p.alight.n + " " + hm(p.at) + (lastWalk ? " + " + lastWalk + " min promenad" : ""),
-      badge:(p.tr.m === "METRO" ? "T" : "") + p.tr.l, badgeCls:p.tr.m === "METRO" ? "t" : "b", from:cfg.work.n, dep:new Date(p.tr.e),
-      onRide:() => openRide(p)});
-  }
-
   function row(d, opt){
-    const li = el("li", "dep" + (opt.plan ? " plan" : ""));
-    const rs = opt.plan ? d.gs : opt.ride ? reachState(d) : d.from ? leaveState(d) : null;
+    const li = el("li", "dep");
+    const rs = opt.ride ? reachState(d) : d.from ? leaveState(d) : null;
     if(rs && rs.k === "miss") li.classList.add("miss");
     const dest = el("div", "dest");
     // Rad 1: hållplatsen som gäller för mig (av- eller påstigning), rad 2: status och detaljer.
@@ -918,15 +816,8 @@ ol.plans{list-style:none;margin:0;padding:0}
     } else { dn.append(el("span", "nm", d.t)); dn.title = d.t; }
     dest.append(dn);
     const dm = el("div", "dest-meta");
-    if(rs && !(opt.plan && rs.k === "walk")) dm.appendChild(el("span", "chip " + rs.k, rs.txt));
+    if(rs) dm.appendChild(el("span", "chip " + rs.k, rs.txt));
     if(d.alight) dm.appendChild(el("span", "arr", "→ " + (d.live ? "" : "~") + hm(d.at)));
-    if(opt.plan){
-      const tl = el("span"); tl.append(el("span", "tline", (d.tr.m === "METRO" ? "T" : d.tr.m === "BUS" ? "Buss " : "") + d.tr.l + " " + hm(new Date(d.tr.e))));
-      tl.title = cfg.work.n + " " + hm(new Date(d.tr.e)) + " → Brommaplan " + (d.tr.live ? "" : "ca ") + hm(d.tr.arr) + " · mot " + d.tr.t;
-      dm.appendChild(tl);
-      dm.appendChild(el("span", "chip wait" + (d.wait <= 3 ? " ok" : ""), d.wait <= 1 ? "Direkt byte" : "Vänta " + d.wait + " min"));
-      if(d.reserve) dm.appendChild(el("span", "chip res", "Reserv"));
-    }
     if(d.from && !/^brommaplan$/i.test(shortDest)) dm.appendChild(el("span", "", "mot " + shortDest));
     const delay = (d.e && d.p) ? Math.round((new Date(d.e) - new Date(d.p))/60000) : 0;
     if(delay >= 2) dm.appendChild(el("span", "late", "+" + delay + " min"));
@@ -934,14 +825,13 @@ ol.plans{list-style:none;margin:0;padding:0}
     if(dm.children.length) dest.append(dm);
 
     const t = el("div", "time");
-    const m = opt.plan ? Math.round(d.gs.left) : minutesUntil(d.e);
+    const m = minutesUntil(d.e);
     const mins = el("div", "mins");
-    if((m !== null && m <= 0) || (!opt.plan && d.s === "Nu")) mins.appendChild(el("span", "now", "Nu"));
+    if((m !== null && m <= 0) || d.s === "Nu") mins.appendChild(el("span", "now", "Nu"));
     else if(m !== null && m < 60){ mins.textContent = m; mins.appendChild(el("small", "", "min")); }
-    else mins.textContent = opt.plan ? hm(d.gs.leaveAt) : d.e ? hm(new Date(d.e)) : d.s;
+    else mins.textContent = d.e ? hm(new Date(d.e)) : d.s;
     t.append(mins);
-    if(opt.plan){ if(m > 0 && m < 60) t.append(el("div", "at", "gå " + hm(d.gs.leaveAt))); }
-    else if(m !== null && m < 60 && d.e) t.append(el("div", "at", hm(new Date(d.e))));
+    if(m !== null && m < 60 && d.e) t.append(el("div", "at", hm(new Date(d.e))));
     li.append(el("div", "badge", d.l || "–"), dest, t);
     if(opt.ride && d.alight){
       li.classList.add("pick"); li.tabIndex = 0; li.setAttribute("role", "button");
@@ -1043,20 +933,6 @@ ol.plans{list-style:none;margin:0;padding:0}
     if(!arr.length) ol.append(el("li", "", "Inga hållplatser valda"));
   }
 
-  function renderWork(){
-    const ol = $("setWork"); ol.textContent = "";
-    const s = draft.work;
-    if(!s){ ol.append(el("li", "", "Ingen station vald")); return; }
-    const li = el("li");
-    li.append(el("span", "num", "🏢"), el("span", "nm", s.n));
-    const w = el("input", "wmin"); w.type = "number"; w.min = "0"; w.max = "30"; w.inputMode = "numeric"; w.placeholder = "–";
-    w.value = s.w ? String(s.w) : ""; w.setAttribute("aria-label", "Gångtid från jobbet till " + s.n + " i minuter");
-    w.oninput = () => { const v = parseInt(w.value, 10); s.w = v > 0 ? Math.min(30, v) : 0; };
-    const wl = el("label", "wlab"); wl.append(w, document.createTextNode("min")); li.append(wl);
-    const b = el("button", "ib", "✕"); b.type = "button"; b.setAttribute("aria-label", "Ta bort " + s.n); b.onclick = () => { draft.work = null; renderWork(); };
-    li.append(b); ol.append(li);
-  }
-
   function setupSearch(inputId, hitsId, key, listId){
     let timer = null, seq = 0;
     const inp = $(inputId), hits = $(hitsId);
@@ -1076,7 +952,6 @@ ol.plans{list-style:none;margin:0;padding:0}
             const short = l.disassembledName || String(l.name).split(", ").pop();
             const li = el("li"); const b = el("button", "", String(l.name)); b.type = "button";
             b.onclick = () => {
-              if(key === "work"){ draft.work = {id, n:short, w:draft.work && draft.work.id === id ? draft.work.w : 0}; inp.value = ""; hits.textContent = ""; renderWork(); return; }
               if(!draft[key].some(s => s.id === id) && draft[key].length < 8) draft[key].push({id, n:short});
               inp.value = ""; hits.textContent = ""; renderStops(listId, key);
             };
@@ -1089,27 +964,23 @@ ol.plans{list-style:none;margin:0;padding:0}
   }
   setupSearch("addUt", "hitsUt", "ut", "setUt");
   setupSearch("addHem", "hitsHem", "hem", "setHem");
-  setupSearch("addWork", "hitsWork", "work", "setWork");
 
   function openSettings(focus){
     draft = clone(cfg);
-    renderStops("setUt", "ut"); renderStops("setHem", "hem"); renderWork();
+    renderStops("setUt", "ut"); renderStops("setHem", "hem");
     $("setWalk").value = draft.walk; $("setMe").value = draft.me; $("setTo").value = draft.to; $("setPhone").value = draft.phone;
-    ["addUt","addHem","addWork"].forEach(id => $(id).value = ""); ["hitsUt","hitsHem","hitsWork"].forEach(id => $(id).textContent = "");
-    $("setPlace").value = draft.place;
+    ["addUt","addHem"].forEach(id => $(id).value = ""); ["hitsUt","hitsHem"].forEach(id => $(id).textContent = "");
     $("setErr").hidden = true; $("shareMsg").hidden = true;
     openDlg("settings");
-    if(typeof focus === "string" && $(focus)) setTimeout(() => { $(focus).scrollIntoView({block:"start"}); if(!draft.place) $("setPlace").focus(); }, 50);
   }
   function readDraft(){
     draft.walk = Math.min(20, Math.max(0, parseInt($("setWalk").value, 10) || 0));
-    draft.place = $("setPlace").value.trim().slice(0, 60);
     draft.me = $("setMe").value.trim(); draft.to = $("setTo").value.trim(); draft.phone = $("setPhone").value.trim();
     if(!draft.ut.length) return "Välj minst en hållplats för utresan.";
     if(!draft.hem.some(s => !s.r)) return "Välj minst en hållplats för hemresan som inte är reserv.";
     return null;
   }
-  $("settingsBtn").onclick = () => openSettings(tab === "jobb" ? "secWork" : null);
+  $("settingsBtn").onclick = () => openSettings();
   $("setCancel").onclick = () => closeDlg("settings");
   $("setSave").onclick = () => {
     const err = readDraft();
@@ -1133,7 +1004,7 @@ ol.plans{list-style:none;margin:0;padding:0}
 
   // ---------- Händelser ----------
   document.querySelectorAll(".tab").forEach(b => b.addEventListener("click", () => {
-    tab = b.dataset.key === "hem" ? (hemMode === "jobb" && !cfg.work ? "hem" : hemMode) : b.dataset.key; render(); setStatus();
+    tab = b.dataset.key === "hem" ? hemMode : b.dataset.key; render(); setStatus();
     const missing = tabIds(tab).some(id => !cache[id]);
     if(missing || !last[tab] || Date.now() - last[tab] > 30000) refresh();
   }));
