@@ -135,7 +135,7 @@ dialog.sheetdlg::backdrop{background:rgba(0,0,0,.45)}
 .seg button{flex:1;font:inherit;font-size:.875rem;font-weight:600;color:var(--muted);background:transparent;border:0;border-radius:6px;padding:6px 8px;cursor:pointer}
 .pc-delta{font-size:.8125rem;color:var(--muted)}
 .pc-delta b{color:var(--ink)}
-.pc.last .pc-lab{color:var(--late)}
+.pc.last .pc-top > div:first-child > .pc-lab{color:var(--late)}
 .pc-first .badge.b{background:var(--bus)}
 .seg button[aria-pressed="true"]{background:var(--surface);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.12)}
 .dep.plan .dest-meta{flex-wrap:wrap;white-space:normal;row-gap:2px}
@@ -148,7 +148,14 @@ dialog.sheetdlg::backdrop{background:rgba(0,0,0,.45)}
 ol.plans{list-style:none;margin:0;padding:0}
 .pc{padding:14px 16px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:10px}
 .pc:first-child{border-top:0}
-.pc.best{background:color-mix(in srgb,var(--ok) 9%,transparent)}
+.pc{border-left:5px solid transparent}
+.pc.sm-g{border-left-color:var(--ok)}
+.pc.sm-y{border-left-color:var(--accent)}
+.pc.sm-r{border-left-color:var(--late)}
+.pc.star{background:color-mix(in srgb,var(--ok) 11%,transparent)}
+.pill{display:inline-block;margin-left:6px;padding:1px 7px 0;border-radius:999px;font-size:.6875rem;font-weight:800;letter-spacing:.04em;text-transform:uppercase;vertical-align:1px;border:1px solid currentColor}
+.pill.g{color:var(--ok)} .pill.y{color:var(--accent)} .pill.r{color:var(--late)}
+.pill.star{background:var(--ok);border-color:var(--ok);color:#fff}
 .pc-top{display:flex;align-items:flex-end;justify-content:space-between;gap:12px}
 .pc-lab{font-size:.6875rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-weight:700;display:block}
 .pc-big{font-family:var(--f-mono);font-weight:700;font-size:1.75rem;line-height:1.05;font-variant-numeric:tabular-nums}
@@ -784,10 +791,27 @@ ol.plans{list-style:none;margin:0;padding:0}
     else if(!plans || !plans.length) sec.appendChild(el("div", "empty", "Hittar ingen resa via Brommaplan till " + cfg.hem.filter(s => !s.r).map(s => s.n).join(", ") + " de närmaste " + FORECAST_MIN + " minuterna."));
     else {
       const ol = el("ol", "plans");
-      plans.slice(0, 4).forEach((p, i) => ol.appendChild(planCard(p, i === 0)));
+      const shown = plans.slice(0, 4);
+      const jt = p => { const u = cfg.ut.find(s => s.id === p.alight.id), w = u && +u.w ? +u.w : 0; return Math.round((p.at.getTime() + w*60000 - p.gs.leaveAt)/60000); };
+      grade(shown, jt, p => p.wait);
+      shown.forEach((p, i) => ol.appendChild(planCard(p, i === 0)));
       sec.appendChild(ol);
     }
     board.appendChild(sec);
+  }
+
+  // Smidighet: grönt/gult/rött utifrån extra restid mot snabbaste alternativet och längsta väntan vid byte.
+  function grade(list, tot, wait){
+    if(!list.length) return;
+    const best = Math.min(...list.map(tot));
+    list.forEach(p => { const x = tot(p) - best, w = wait(p); p.sm = x <= 5 && w <= 10 ? "g" : x <= 15 && w <= 20 ? "y" : "r"; p.star = false; });
+    const sorted = list.slice().sort((a, b) => tot(a) - tot(b) || wait(a) - wait(b));
+    const top = sorted[0], second = sorted[1];
+    if(top.sm === "g" && (!second || tot(second) - tot(top) >= 6 || second.sm !== "g")) top.star = true;
+  }
+  function smPill(p){
+    if(p.star) return el("span", "pill star", "★ Smidigast");
+    return el("span", "pill " + p.sm, p.sm === "g" ? "Smidig" : p.sm === "y" ? "Okej" : "Seg");
   }
 
   function renderHar(board){
@@ -802,6 +826,7 @@ ol.plans{list-style:none;margin:0;padding:0}
     else if(!r.list.length && !r.night) msg("Hittar ingen resa hem härifrån just nu.");
     else {
       const ol = el("ol", "plans");
+      grade(r.list.slice(0, 5), p => p.total, p => p.maxWait);
       r.list.slice(0, 5).forEach((p, i, arr) => ol.appendChild(harCard(p, i, arr[i-1], i === arr.length - 1 && !!r.night)));
       sec.appendChild(ol);
       if(r.night){
@@ -819,11 +844,12 @@ ol.plans{list-style:none;margin:0;padding:0}
   }
 
   function harCard(p, i, prev, isLast){
-    const li = el("li", "pc" + (i === 0 ? " best" : "") + (isLast ? " last" : ""));
+    const li = el("li", "pc" + (i === 0 ? " best" : "") + (isLast ? " last" : "") + " sm-" + p.sm + (p.star ? " star" : ""));
     const left = Math.round((p.leave - Date.now())/60000);
     const top = el("div", "pc-top");
     const L = el("div");
-    L.append(el("span", "pc-lab", isLast ? "Sista smidiga – gå" : i === 0 ? "Gå härifrån" : "Eller stanna, gå"), el("div", "pc-big", left <= 0 ? "Nu" : hm(p.leave)));
+    const lab = el("span", "pc-lab", isLast ? "Sista resan – gå" : i === 0 ? "Gå härifrån" : "Eller stanna, gå"); lab.append(smPill(p));
+    L.append(lab, el("div", "pc-big", left <= 0 ? "Nu" : hm(p.leave)));
     const sub = el("div", "pc-sub");
     if(left > 0) sub.append(document.createTextNode("om "), el("b", "", left >= 60 ? Math.floor(left/60) + " h " + (left % 60) + " min" : left + " min"));
     else sub.textContent = "Gå direkt";
@@ -851,14 +877,15 @@ ol.plans{list-style:none;margin:0;padding:0}
   }
 
   function planCard(p, best){
-    const li = el("li", "pc" + (best ? " best" : ""));
+    const li = el("li", "pc" + (best ? " best" : "") + (p.sm ? " sm-" + p.sm : "") + (p.star ? " star" : ""));
     // Sista promenaden: samma gångtid som hemifrån till hållplatsen (inställd för utresan).
     const u = cfg.ut.find(s => s.id === p.alight.id), lastWalk = u && +u.w ? +u.w : 0;
     const home = new Date(p.at.getTime() + lastWalk*60000);
     const leave = p.gs.leaveAt, left = Math.round(p.gs.left), total = Math.round((home - leave)/60000);
     const top = el("div", "pc-top");
     const L = el("div");
-    L.append(el("span", "pc-lab", best ? "Gå från jobbet" : "Eller gå"), el("div", "pc-big", left <= 0 ? (p.gs.k === "run" && p.gs.txt === "Spring" ? "Spring!" : "Nu") : hm(leave)));
+    const lab = el("span", "pc-lab", best ? "Gå från jobbet" : "Eller gå"); if(p.sm) lab.append(smPill(p));
+    L.append(lab, el("div", "pc-big", left <= 0 ? (p.gs.k === "run" && p.gs.txt === "Spring" ? "Spring!" : "Nu") : hm(leave)));
     const sub = el("div", "pc-sub");
     if(left > 0){ sub.append(document.createTextNode("om "), el("b", "", left >= 60 ? Math.floor(left/60) + " h " + (left % 60) + " min" : left + " min")); }
     else sub.textContent = p.gs.txt === "Spring" ? "Spring till " + cfg.work.n : "Gå direkt";
