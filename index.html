@@ -153,6 +153,21 @@ ol.plans{list-style:none;margin:0;padding:0}
 .pc.sm-y{border-left-color:var(--accent)}
 .pc.sm-r{border-left-color:var(--late)}
 .pc.star{background:color-mix(in srgb,var(--ok) 11%,transparent)}
+.sc{display:flex;flex-direction:column;gap:6px;padding:12px 16px 12px 12px;border-top:1px solid var(--line);border-left:5px solid transparent}
+.sc:first-child{border-top:0}
+.sc.sm-g{border-left-color:var(--ok)} .sc.sm-y{border-left-color:var(--accent)} .sc.sm-r{border-left-color:var(--late)}
+.sc.star{background:color-mix(in srgb,var(--ok) 11%,transparent)}
+.sc-top{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:8px}
+.sc-home{text-align:right}
+.sc-arrow{color:var(--muted);font-size:1.25rem}
+.sc-big{font-family:var(--f-mono);font-weight:700;font-size:1.75rem;line-height:1.05;font-variant-numeric:tabular-nums}
+.sc-sub{font-size:.8125rem;color:var(--muted)}
+.sc-bot{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.sc-line{font-size:.875rem;color:var(--muted);display:flex;align-items:center;gap:4px;white-space:nowrap;overflow:hidden;min-width:0}
+.sc-line .badge{display:inline-block;font-size:.8125rem;padding:2px 7px 0;color:#fff;background:var(--bus)}
+.sc-line .badge.t{background:var(--ok)}
+.sc-ride{font:inherit;font-size:1rem;background:transparent;border:1px solid var(--line);border-radius:8px;padding:3px 9px;cursor:pointer;flex:none}
+.sc-head{display:flex;justify-content:space-between;padding:8px 16px 0 17px;font-size:.6875rem;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
 .pill{display:inline-block;margin-left:6px;padding:1px 7px 0;border-radius:999px;font-size:.6875rem;font-weight:800;letter-spacing:.04em;text-transform:uppercase;vertical-align:1px;border:1px solid currentColor}
 .pill.g{color:var(--ok)} .pill.y{color:var(--accent)} .pill.r{color:var(--late)}
 .pill.star{background:var(--ok);border-color:var(--ok);color:#fff}
@@ -791,6 +806,7 @@ ol.plans{list-style:none;margin:0;padding:0}
     else if(!plans || !plans.length) sec.appendChild(el("div", "empty", "Hittar ingen resa via Brommaplan till " + cfg.hem.filter(s => !s.r).map(s => s.n).join(", ") + " de närmaste " + FORECAST_MIN + " minuterna."));
     else {
       const ol = el("ol", "plans");
+      sec.appendChild(cardHead());
       const shown = plans.slice(0, 4);
       const jt = p => { const u = cfg.ut.find(s => s.id === p.alight.id), w = u && +u.w ? +u.w : 0; return Math.round((p.at.getTime() + w*60000 - p.gs.leaveAt)/60000); };
       grade(shown, jt, p => p.wait);
@@ -825,6 +841,7 @@ ol.plans{list-style:none;margin:0;padding:0}
     else if(r.near) msg("Du är så nära hemma att det går fortare att gå.");
     else if(!r.list.length && !r.night) msg("Hittar ingen resa hem härifrån just nu.");
     else {
+      sec.appendChild(cardHead());
       const ol = el("ol", "plans");
       grade(r.list.slice(0, 5), p => p.total, p => p.maxWait);
       r.list.slice(0, 5).forEach((p, i, arr) => ol.appendChild(harCard(p, i, arr[i-1], i === arr.length - 1 && !!r.night)));
@@ -843,67 +860,46 @@ ol.plans{list-style:none;margin:0;padding:0}
     board.appendChild(sec);
   }
 
-  function harCard(p, i, prev, isLast){
-    const li = el("li", "pc" + (i === 0 ? " best" : "") + (isLast ? " last" : "") + " sm-" + p.sm + (p.star ? " star" : ""));
-    const left = Math.round((p.leave - Date.now())/60000);
-    const top = el("div", "pc-top");
-    const L = el("div");
-    const lab = el("span", "pc-lab", isLast ? "Sista resan – gå" : i === 0 ? "Gå härifrån" : "Eller stanna, gå"); lab.append(smPill(p));
-    L.append(lab, el("div", "pc-big", left <= 0 ? "Nu" : hm(p.leave)));
-    const sub = el("div", "pc-sub");
-    if(left > 0) sub.append(document.createTextNode("om "), el("b", "", left >= 60 ? Math.floor(left/60) + " h " + (left % 60) + " min" : left + " min"));
-    else sub.textContent = "Gå direkt";
-    L.append(sub);
-    const R = el("div", "pc-tot");
-    const tb = el("div", "pc-big", String(p.total)); tb.append(el("small", "", "min"));
-    const rs = el("div", "pc-sub"); rs.append(document.createTextNode(p.lastWalk ? "hemma " : "framme "), el("b", "", hm(p.home)));
-    rs.title = p.stop.n + " " + hm(p.arriveStop) + (p.lastWalk ? " + " + p.lastWalk + " min promenad" : "");
-    R.append(el("span", "pc-lab", "Restid"), tb, rs);
-    top.append(L, R); li.append(top);
-    if(prev){
-      const d = el("div", "pc-delta");
-      const stay = Math.round((p.leave - prev.leave)/60000), later = Math.round((p.home - prev.home)/60000);
-      d.append(document.createTextNode("En öl till: "), el("b", "", "+" + stay + " min"), document.createTextNode(" här, hemma "), el("b", "", "+" + later + " min"), document.createTextNode(" senare"));
-      li.append(d);
-    }
-    const first = el("div", "pc-first");
-    const mode = p.f.cls === 2 ? "t" : p.f.cls === 5 ? "b" : "";
-    first.append(el("span", "badge " + mode, (p.f.cls === 2 ? "T" : "") + p.f.l), document.createTextNode(" " + p.f.from + " "), el("b", "tm", hm(p.f.dep)));
-    const foot = el("div", "pc-foot"); foot.style.justifyContent = "space-between"; foot.style.alignItems = "center"; foot.append(first);
-    const b = el("button", "", "🚗 Skjuts"); b.type = "button"; b.onclick = () => openRide(p.ride);
-    b.setAttribute("aria-label", "Be om skjuts från " + p.stop.n);
-    foot.append(b); li.append(foot);
+  // Enkelt resekort: Gå (vänster) → Hemma (höger), tåget/bussen man tar på raden under.
+  function simpleCard(o){
+    const li = el("li", "sc" + (o.sm ? " sm-" + o.sm : "") + (o.star ? " star" : ""));
+    const left = Math.round((o.leave - Date.now())/60000);
+    const go = el("div", "sc-go");
+    go.append(el("div", "sc-big", left <= 0 ? (o.run ? "Spring!" : "Nu") : hm(o.leave)),
+      el("div", "sc-sub", left <= 0 ? "gå direkt" : "om " + (left >= 60 ? Math.floor(left/60) + " h " + (left % 60) + " min" : left + " min")));
+    const home = el("div", "sc-home");
+    home.append(el("div", "sc-big", hm(o.home)), el("div", "sc-sub", o.total + " min resa"));
+    home.title = o.homeTitle || "";
+    const arrow = el("div", "sc-arrow", "→");
+    const top = el("div", "sc-top"); top.append(go, arrow, home);
+    const line = el("div", "sc-line");
+    line.append(el("span", "badge " + o.badgeCls, o.badge), document.createTextNode(" " + o.from + " " + hm(o.dep)));
+    if(o.star) line.append(el("span", "pill star", "★ Smidigast"));
+    if(o.last) line.append(el("span", "pill r", "Sista"));
+    const rb = el("button", "sc-ride", "🚗"); rb.type = "button"; rb.title = "Be om skjuts"; rb.setAttribute("aria-label", "Be om skjuts"); rb.onclick = o.onRide;
+    const bot = el("div", "sc-bot"); bot.append(line, rb);
+    li.append(top, bot);
     return li;
+  }
+  function cardHead(){
+    const h = el("div", "sc-head"); h.append(el("span", "", "Gå"), el("span", "", "Hemma"));
+    return h;
+  }
+
+  function harCard(p, i, prev, isLast){
+    return simpleCard({leave:p.leave, home:p.home, total:p.total, sm:p.sm, star:p.star, last:isLast,
+      homeTitle:p.stop.n + " " + hm(p.arriveStop) + (p.lastWalk ? " + " + p.lastWalk + " min promenad" : ""),
+      badge:(p.f.cls === 2 ? "T" : "") + p.f.l, badgeCls:p.f.cls === 2 ? "t" : p.f.cls === 5 ? "b" : "", from:p.f.from, dep:p.f.dep,
+      onRide:() => openRide(p.ride)});
   }
 
   function planCard(p, best){
-    const li = el("li", "pc" + (best ? " best" : "") + (p.sm ? " sm-" + p.sm : "") + (p.star ? " star" : ""));
-    // Sista promenaden: samma gångtid som hemifrån till hållplatsen (inställd för utresan).
     const u = cfg.ut.find(s => s.id === p.alight.id), lastWalk = u && +u.w ? +u.w : 0;
     const home = new Date(p.at.getTime() + lastWalk*60000);
-    const leave = p.gs.leaveAt, left = Math.round(p.gs.left), total = Math.round((home - leave)/60000);
-    const top = el("div", "pc-top");
-    const L = el("div");
-    const lab = el("span", "pc-lab", best ? "Gå från jobbet" : "Eller gå"); if(p.sm) lab.append(smPill(p));
-    L.append(lab, el("div", "pc-big", left <= 0 ? (p.gs.k === "run" && p.gs.txt === "Spring" ? "Spring!" : "Nu") : hm(leave)));
-    const sub = el("div", "pc-sub");
-    if(left > 0){ sub.append(document.createTextNode("om "), el("b", "", left >= 60 ? Math.floor(left/60) + " h " + (left % 60) + " min" : left + " min")); }
-    else sub.textContent = p.gs.txt === "Spring" ? "Spring till " + cfg.work.n : "Gå direkt";
-    L.append(sub);
-    const R = el("div", "pc-tot");
-    const tb = el("div", "pc-big", String(total)); tb.append(el("small", "", "min"));
-    const rs = el("div", "pc-sub"); rs.append(document.createTextNode(lastWalk ? "hemma " : "framme "), el("b", "", (p.live ? "" : "ca ") + hm(home)));
-    rs.title = lastWalk ? "Bussen är vid " + p.alight.n + " " + hm(p.at) + ", sedan " + lastWalk + " min promenad" : "Framme vid " + p.alight.n;
-    R.append(el("span", "pc-lab", "Restid"), tb, rs);
-    top.append(L, R); li.append(top);
-
-    const first = el("div", "pc-first");
-    first.append(el("span", "badge t", (p.tr.m === "METRO" ? "T" : "") + p.tr.l), document.createTextNode(" avgår "), el("b", "tm", hm(new Date(p.tr.e))));
-    const foot = el("div", "pc-foot"); foot.style.justifyContent = "space-between"; foot.style.alignItems = "center"; foot.append(first);
-    const b = el("button", "", "🚗 Skjuts"); b.type = "button"; b.onclick = () => openRide(p);
-    b.setAttribute("aria-label", "Be om skjuts från buss " + p.l + " till " + p.alight.n);
-    foot.append(b); li.append(foot);
-    return li;
+    return simpleCard({leave:p.gs.leaveAt, run:p.gs.txt === "Spring", home, total:Math.round((home - p.gs.leaveAt)/60000), sm:p.sm, star:p.star,
+      homeTitle:"Buss " + p.l + " till " + p.alight.n + " " + hm(p.at) + (lastWalk ? " + " + lastWalk + " min promenad" : ""),
+      badge:(p.tr.m === "METRO" ? "T" : "") + p.tr.l, badgeCls:p.tr.m === "METRO" ? "t" : "b", from:cfg.work.n, dep:new Date(p.tr.e),
+      onRide:() => openRide(p)});
   }
 
   function row(d, opt){
