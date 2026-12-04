@@ -88,9 +88,20 @@ footer a{color:inherit}
 .dep.pick:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .hint{margin:0;background:var(--surface);border:1px solid var(--line);border-left:4px solid #25D366;border-radius:10px;padding:10px 14px;font-size:.875rem;display:flex;gap:10px;align-items:center}
 .hint b{font-weight:800}
-.dep.pick{grid-template-columns:2.75rem minmax(0,1fr) auto auto}
+.dep.has-ride{grid-template-columns:2.75rem minmax(0,1fr) auto auto}
 .ride-btn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;min-width:3rem;padding:4px 4px 2px;border-radius:8px;border:1px solid #25D366;color:var(--ink);font-size:.6875rem;font-weight:700;line-height:1.1}
 .ride-btn span{font-size:1.125rem;line-height:1}
+button.ride-btn{font-family:inherit;background:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
+button.ride-btn:active{background:var(--tab-bg)}
+#map .sheet{gap:10px}
+.map-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.map-head h2{font-size:1.125rem}
+.map-sub{color:var(--muted);font-size:.875rem;margin-top:2px}
+#mapEl{height:min(58vh,460px);border-radius:10px;border:1px solid var(--line);background:var(--bg);z-index:0}
+.map-info{font-size:.875rem;color:var(--muted);min-height:1.3em}
+.map-info b{color:var(--ink)}
+.busmk{background:none;border:0}
+.busmk span{display:inline-block;font-family:var(--f-mono);font-weight:700;font-size:.9375rem;background:var(--bus);color:#fff;border:2px solid #fff;border-radius:8px;padding:3px 7px 1px;box-shadow:0 2px 6px rgba(0,0,0,.35);white-space:nowrap;transform:translate(-50%,-50%);position:absolute;left:0;top:0}
 .sheet{background:var(--surface);border-radius:16px 16px 0 0;padding:20px 16px;padding-bottom:max(20px,env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:14px}
 .sheet h2{margin:0;font-size:1.25rem;font-weight:800;display:flex;align-items:center;gap:10px}
 .sheet h2 .badge{padding:3px 8px 1px}
@@ -245,6 +256,17 @@ ol.plans{list-style:none;margin:0;padding:0}
       <button type="button" class="act" id="rideCancel">Avbryt</button>
       <button type="button" class="primary wa" id="rideSend">💬 Be om skjuts i WhatsApp</button>
     </div>
+  </div>
+</dialog>
+
+<dialog id="map" class="sheetdlg" aria-labelledby="mapTitle">
+  <div class="sheet">
+    <div class="map-head">
+      <div><h2 id="mapTitle"></h2><div class="map-sub" id="mapSub"></div></div>
+      <button type="button" class="ib" id="mapClose" aria-label="Stäng kartan">✕</button>
+    </div>
+    <div id="mapEl"></div>
+    <p class="map-info" id="mapInfo" aria-live="polite"></p>
   </div>
 </dialog>
 
@@ -686,6 +708,11 @@ ol.plans{list-style:none;margin:0;padding:0}
       const t = el("span"); t.append(el("b", "", "Vill du veta när du ska gå? "), document.createTextNode("Fyll i gångtid till hållplatserna under ⚙️."));
       h.append(t); board.appendChild(h);
     }
+    if(cfg.ut.some(x => +x.w) && !store.get("map_used") && deps.length){
+      const h = el("p", "hint"); h.style.borderLeftColor = "var(--bus)"; h.append(el("span", "", "🗺️"));
+      const t = el("span"); t.append(el("b", "", "Nytt: "), document.createTextNode("Tryck på en buss för att se var den är på kartan."));
+      h.append(t); board.appendChild(h);
+    }
     const sec = section("Nästa bussar", lineList(deps));
     const loading = secs.some(x => !x.c), failed = secs.filter(x => x.c && x.c.err);
     if(!deps.length){
@@ -833,13 +860,18 @@ ol.plans{list-style:none;margin:0;padding:0}
     t.append(mins);
     if(m !== null && m < 60 && d.e) t.append(el("div", "at", hm(new Date(d.e))));
     li.append(el("div", "badge", d.l || "–"), dest, t);
+    // Tryck på bussen: visa var den är på kartan.
+    const at = d.from ? d.from.n : HUB.n;
+    li.classList.add("pick"); li.tabIndex = 0; li.setAttribute("role", "button");
+    li.setAttribute("aria-label", "Visa buss " + d.l + " från " + at + " kl " + hm(new Date(d.e)) + " på kartan");
+    li.onclick = () => openMap(d, at);
+    li.onkeydown = e => { if(e.target === li && (e.key === "Enter" || e.key === " ")){ e.preventDefault(); openMap(d, at); } };
     if(opt.ride && d.alight){
-      li.classList.add("pick"); li.tabIndex = 0; li.setAttribute("role", "button");
-      const rb = el("div", "ride-btn"); rb.append(el("span", "", "🚗"), document.createTextNode("Skjuts")); rb.setAttribute("aria-hidden", "true");
+      li.classList.add("has-ride");
+      const rb = el("button", "ride-btn"); rb.type = "button"; rb.append(el("span", "", "🚗"), document.createTextNode("Skjuts"));
+      rb.setAttribute("aria-label", "Be om skjuts från buss " + d.l + " kl " + hm(new Date(d.e)) + " till " + d.alight.n);
+      rb.onclick = e => { e.stopPropagation(); openRide(d); };
       li.append(rb);
-      li.setAttribute("aria-label", "Be om skjuts från buss " + d.l + " kl " + hm(new Date(d.e)) + " till " + d.alight.n);
-      li.onclick = () => openRide(d);
-      li.onkeydown = e => { if(e.key === "Enter" || e.key === " "){ e.preventDefault(); openRide(d); } };
     }
     return li;
   }
@@ -847,7 +879,7 @@ ol.plans{list-style:none;margin:0;padding:0}
   // ---------- Dialoger ----------
   function openDlg(id){ const dlg = $(id); if(dlg.showModal) dlg.showModal(); else dlg.setAttribute("open", ""); }
   function closeDlg(id){ const dlg = $(id); if(dlg.close) dlg.close(); else dlg.removeAttribute("open"); }
-  ["ride","settings"].forEach(id => $(id).addEventListener("click", e => { if(e.target === $(id)) closeDlg(id); }));
+  ["ride","settings","map"].forEach(id => $(id).addEventListener("click", e => { if(e.target === $(id)) closeDlg(id); }));
 
   // ---------- Skjuts ----------
   // Meddelandet öppnas färdigskrivet i WhatsApp. Namn och nummer sparas bara i telefonen.
@@ -903,6 +935,121 @@ ol.plans{list-style:none;margin:0;padding:0}
     closeDlg("ride");
     location.href = url;
   };
+
+  // ---------- Karta: var är bussen? ----------
+  // SL:s avgångs-API och GPS-flödet har olika id:n. Ett tur-index (byggs dagligen ur SL:s
+  // tidtabell av GitHub Actions, grenen "data") kopplar linje + avgångstid vid hållplatsen till
+  // GTFS-turen. Positionen hämtas via /api/vehicle (Cloudflare Pages Function, functions/api/).
+  const TRIP_DATA = "https://raw.githubusercontent.com/carlhedin-droid/ridebuddy/data/";
+  const LEAFLET = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/";
+  const MAP_POLL_MS = 10000;
+  const stopSlug = n => String(n || "").replace(/\(.*?\)/g, "").toLowerCase().split(",")[0].trim()
+    .replace(/å|ä/g, "a").replace(/ö/g, "o").replace(/é/g, "e").replace(/ü/g, "u").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  const ymd = d => d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
+  const idxCache = {};
+  function stopIndex(date, slug){
+    const k = date + "/" + slug;
+    if(!idxCache[k]) idxCache[k] = fetch(TRIP_DATA + k + ".json").then(r => r.ok ? r.json() : null).catch(() => { delete idxCache[k]; return null; });
+    return idxCache[k];
+  }
+  async function findTrip(stopName, d){
+    const sch = new Date(d.p || d.e);
+    if(isNaN(sch)) return null;
+    const ix = await stopIndex(ymd(sch), stopSlug(stopName));
+    if(!ix || !ix.d) return null;
+    const t = hm(sch);
+    let c = ix.d[d.l + "|" + t] || ix.d[d.l.replace(/[A-Z]+$/, "") + "|" + t] || [];
+    if(c.length > 1){   // samma linje och minut åt båda hållen: välj på skylttext
+      const dt = stopSlug(d.t);
+      const m = c.filter(x => { const h = stopSlug(x[1]); return h && dt && (dt.startsWith(h) || h.startsWith(dt)); });
+      if(m.length) c = m;
+    }
+    return {stop:{lat:ix.lat, lon:ix.lon, n:ix.n}, trips:c.slice(0, 4).map(x => x[0])};
+  }
+  let leafletP = null;
+  function loadLeaflet(){
+    if(window.L) return Promise.resolve();
+    if(!leafletP) leafletP = new Promise((ok, no) => {
+      const css = document.createElement("link"); css.rel = "stylesheet"; css.href = LEAFLET + "leaflet.min.css"; document.head.append(css);
+      const s = document.createElement("script"); s.src = LEAFLET + "leaflet.min.js"; s.onload = ok;
+      s.onerror = () => { leafletP = null; no(new Error("leaflet")); }; document.head.append(s);
+    });
+    return leafletP;
+  }
+  const km = (a, b) => { const R = 6371, r = x => x*Math.PI/180, dLa = r(b.lat - a.lat), dLo = r(b.lon - a.lon);
+    const h = Math.sin(dLa/2)**2 + Math.cos(r(a.lat))*Math.cos(r(b.lat))*Math.sin(dLo/2)**2; return 2*R*Math.asin(Math.sqrt(h)); };
+
+  let mp = null;
+  function mapInfo(html){ const p = $("mapInfo"); p.textContent = ""; html.forEach(x => p.append(typeof x === "string" ? document.createTextNode(x) : x)); }
+  async function openMap(d, stopName){
+    closeMapState();
+    const my = mp = {d, stopName, timer:null, map:null, bus:null, stop:null, fitted:false, trips:null};
+    store.set("map_used", "1");
+    const title = $("mapTitle"); title.textContent = "";
+    const shortDest = d.t.replace(/\s*\(.*?\)\s*/g, "").trim() || d.t;
+    title.append(el("span", "badge", d.l), document.createTextNode("mot " + shortDest));
+    $("mapSub").textContent = "Avgår " + stopName + " " + hm(new Date(d.e)) + (d.alight ? " · framme " + d.alight.n + " " + hm(d.at) : "");
+    mapInfo(["Letar efter bussen…"]);
+    openDlg("map");
+    try{ await loadLeaflet(); }catch(e){ if(mp === my) mapInfo(["Kunde inte ladda kartan. Kontrollera uppkopplingen."]); return; }
+    if(mp !== my) return;
+    my.map = L.map("mapEl", {zoomControl:false, attributionControl:true}).setView([59.335, 17.80], 12);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {maxZoom:19, attribution:"© OpenStreetMap"}).addTo(my.map);
+    setTimeout(() => my.map && my.map.invalidateSize(), 50);
+    const f = await findTrip(stopName, d);
+    if(mp !== my) return;
+    if(f && f.stop && f.stop.lat){
+      my.stop = f.stop;
+      L.circleMarker([f.stop.lat, f.stop.lon], {radius:8, weight:3, color:"#fff", fillColor:"#C98200", fillOpacity:1}).addTo(my.map).bindTooltip(stopName);
+      my.map.setView([f.stop.lat, f.stop.lon], 14);
+    }
+    if(!f){ mapInfo(["Kartan finns bara för hållplatser i Ekerö och vid Brommaplan."]); return; }
+    if(!f.trips.length){ mapInfo(["Hittar inte den här turen i tidtabellen."]); return; }
+    my.trips = f.trips;
+    pollMap();
+    my.timer = setInterval(() => { if(!document.hidden) pollMap(); }, MAP_POLL_MS);
+  }
+  async function pollMap(){
+    const my = mp;
+    if(!my || !my.trips) return;
+    try{
+      const r = await fetch("/api/vehicle?trip=" + encodeURIComponent(my.trips.join(",")), {cache:"no-store"});
+      const j = await r.json().catch(() => ({error:"svar"}));
+      if(mp !== my) return;
+      if(j.error){ mapInfo([j.error === "nokey" ? "Kartan är inte aktiverad än (API-nyckel saknas)." : "Kunde inte hämta bussens position just nu."]); return; }
+      const v = my.trips.map(t => j.vehicles && j.vehicles[t]).find(Boolean);
+      if(!v){
+        mapInfo([minutesUntil(my.d.e) > 20 ? "Bussen har inte börjat den här turen än. Kartan uppdateras av sig själv." :
+          "Bussen skickar ingen position just nu. Kartan uppdateras av sig själv."]);
+        return;
+      }
+      const pos = [v.lat, v.lon];
+      if(!my.bus){
+        my.bus = L.marker(pos, {icon:L.divIcon({className:"busmk", html:"<span>" + String(my.d.l).replace(/[^\w]/g, "") + "</span>", iconSize:[0, 0]}), zIndexOffset:1000}).addTo(my.map);
+      } else my.bus.setLatLng(pos);
+      if(!my.fitted){
+        my.fitted = true;
+        if(my.stop) my.map.fitBounds([pos, [my.stop.lat, my.stop.lon]], {padding:[40, 40], maxZoom:16});
+        else my.map.setView(pos, 15);
+      }
+      const age = Math.max(0, (j.now || Math.floor(Date.now()/1000)) - (v.ts || j.feedTs || 0));
+      const parts = [];
+      if(my.stop){
+        const dist = km({lat:v.lat, lon:v.lon}, my.stop);
+        parts.push(el("b", "", dist < 0.15 ? "Vid " + my.stop.n : dist.toFixed(1).replace(".", ",") + " km från " + my.stop.n), " · ");
+      }
+      parts.push(age > 120 ? "position för " + Math.round(age/60) + " min sedan" : "position för " + age + " s sedan");
+      mapInfo(parts);
+    }catch(e){ if(mp === my) mapInfo(["Ingen kontakt just nu. Försöker igen…"]); }
+  }
+  function closeMapState(){
+    if(!mp) return;
+    clearInterval(mp.timer);
+    if(mp.map) mp.map.remove();
+    mp = null;
+  }
+  $("mapClose").onclick = () => closeDlg("map");
+  $("map").addEventListener("close", closeMapState);
 
   // ---------- Inställningar ----------
   let draft = null;

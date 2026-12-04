@@ -1,0 +1,45 @@
+name: Tur-index för kartan
+
+# Hämtar SL:s tidtabell (GTFS Regional) en gång per dygn och publicerar ett litet index
+# på grenen "data". Det behövs för att koppla en avgång till rätt buss på kartan.
+# Kräver hemligheten TRAFIKLAB_STATIC_KEY (Settings → Secrets and variables → Actions).
+
+on:
+  schedule:
+    - cron: "40 5 * * *"     # ca 06:40/07:40 svensk tid, efter Trafiklabs nattliga uppdatering
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: trip-index
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Hämta SL:s tidtabell
+        env:
+          KEY: ${{ secrets.TRAFIKLAB_STATIC_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then echo "::error::Hemligheten TRAFIKLAB_STATIC_KEY saknas"; exit 1; fi
+          curl -fsSL --retry 3 --compressed -o /tmp/sl.zip "https://opendata.samtrafiken.se/gtfs/sl/sl.zip?key=$KEY"
+          ls -lh /tmp/sl.zip
+
+      - name: Bygg index
+        run: python3 scripts/build_trip_index.py /tmp/sl.zip /tmp/out
+
+      - name: Publicera på grenen data
+        run: |
+          cd /tmp/out
+          git init -q -b data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "Tur-index $(date -u +%F)"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" data
