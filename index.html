@@ -127,6 +127,13 @@ dialog.sheetdlg::backdrop{background:rgba(0,0,0,.45)}
 ol.trips{list-style:none;margin:0;padding:0}
 .tr-head{display:grid;grid-template-columns:4.25rem minmax(0,1fr) auto;gap:10px;padding:8px 12px 2px 16px;font-size:.6875rem;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
 .tr-head span:nth-child(2){visibility:hidden}
+/* Utresa: när man går hemifrån och när bussen går, lika tydligt */
+.tr-head.ut,ol.trips.ut .tr{grid-template-columns:5.75rem minmax(0,1fr) auto}
+.tr-head.ut span:last-child{text-align:right}
+ol.trips.ut .tr-big{font-size:1.375rem}
+ol.trips.ut .tr-l1{flex-wrap:wrap;row-gap:2px}
+ol.trips.ut .tr-l1 .nm{white-space:normal;line-height:1.2;font-size:.875rem}
+ol.trips.ut .tr-l2:empty{display:none}
 .tr{display:grid;grid-template-columns:4.25rem minmax(0,1fr) auto;align-items:center;gap:10px;padding:9px 12px 9px 12px;border-top:1px solid var(--line);border-left:4px solid transparent;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .tr-head + ol .tr:first-child{border-top-color:transparent}
 .tr.ride{grid-template-columns:4.25rem minmax(0,1fr) auto 2.25rem}
@@ -665,8 +672,8 @@ ol.trips{list-style:none;margin:0;padding:0}
     if(!deps.length){
       sec.appendChild(el("div", "empty", loading ? "Hämtar…" : failed.length === secs.length ? "SL svarade inte. Tryck Uppdatera om en stund." : "Inga bussar mot Brommaplan de närmaste " + FORECAST_MIN + " minuterna."));
     } else {
-      sec.appendChild(tripHead());
-      const ol = el("ol", "trips"); deps.slice(0, 8).forEach(d => ol.appendChild(utRow(d))); sec.appendChild(ol);
+      sec.appendChild(tripHead(true));
+      const ol = el("ol", "trips ut"); deps.slice(0, 8).forEach(d => ol.appendChild(utRow(d))); sec.appendChild(ol);
     }
     board.appendChild(sec);
   }
@@ -753,14 +760,16 @@ ol.trips{list-style:none;margin:0;padding:0}
     if(left > -w/2) return {k:"run", big:"Spring!", sub:"bussen " + hm(dep)};
     return {k:"miss", big:hm(leave), sub:"hinner inte"};
   }
-  function tripHead(){
-    const h = el("div", "tr-head");
-    h.append(el("span", "", "Gå"), el("span", "", "Buss"), el("span", "", "Framme"));
+  function tripHead(ut){
+    const h = el("div", "tr-head" + (ut ? " ut" : ""));
+    const names = ut ? ["Gå hemifrån", "Buss", "Bussen går"] : ["Gå", "Buss", "Framme"];
+    h.append(...names.map(t => el("span", "", t)));
     return h;
   }
   // o: {dep, w, line, lineCls, from, meta[], arr:{t, approx, label}|null, sm, star, last, onMap, onRide, mapLabel}
   function tripRow(o){
-    const g = o.go || goState(o.dep, o.w);
+    let g = o.go || goState(o.dep, o.w);
+    if(o.ut && !+o.w) g = {k:"none", big:"–", sub:"ange gångtid"};   // utan gångtid vet vi inte när man ska gå
     const li = el("li", "tr" + (o.onRide ? " ride" : "") + (o.sm ? " sm-" + o.sm : "") + (o.star ? " star" : "") + (g.k === "miss" ? " miss" : ""));
     const go = el("div", "tr-go " + g.k);
     go.append(el("div", "tr-big", g.big), el("div", "tr-sub", g.sub));
@@ -768,13 +777,15 @@ ol.trips{list-style:none;margin:0;padding:0}
     const l1 = el("div", "tr-l1");
     l1.append(el("span", "badge " + (o.lineCls || busCls(o.line)), o.line || "–"), el("span", "nm", o.from));
     const l2 = el("div", "tr-l2");
-    l2.append(el("span", "tm", hm(o.dep)));
+    if(!o.ut) l2.append(el("span", "tm", hm(o.dep)));
     (o.meta || []).forEach(x => l2.append(x));
     if(o.star) l2.append(el("span", "pill star", "★ Smidigast"));
     if(o.last) l2.append(el("span", "pill r", "Sista"));
     mid.append(l1, l2);
     const arr = el("div", "tr-arr");
-    if(o.arr && o.arr.t){
+    if(o.ut){
+      arr.append(el("div", "tr-big", hm(o.dep)));
+    } else if(o.arr && o.arr.t){
       arr.append(el("div", "tr-big", (o.arr.approx ? "~" : "") + hm(o.arr.t)), el("div", "tr-sub", o.arr.label || ""));
       if(o.arr.title) arr.title = o.arr.title;
     } else arr.append(el("div", "tr-big muted", "–"));
@@ -801,30 +812,11 @@ ol.trips{list-style:none;margin:0;padding:0}
   }
   const walkHome = id => { const u = cfg.ut.find(x => x.id === id); return u && +u.w ? +u.w : 0; };
 
-  // Utresa: framme vid Brommaplan. Live om samma tur syns i Brommaplans avgångar, annars tidtabellen (+ aktuell försening).
-  function utArrive(d){
-    const hub = cache[HUB.id];
-    const h = hub && !hub.err && d.j ? hub.dep.find(x => sameTrip(x, d) && later(x, d)) : null;
-    if(h) return {t:new Date(h.e), label:HUB.n};
-    const sch = new Date(d.p || d.e);
-    if(isNaN(sch)) return null;
-    const ix = idxGet(ymd(sch), stopSlug(d.from.n)), bx = idxGet(ymd(sch), stopSlug(HUB.n));
-    if(!ix || !bx) return null;
-    const tid = pickTrips(ix, d)[0];
-    if(!bx._rev){ bx._rev = {}; Object.keys(bx.d).forEach(k => bx.d[k].forEach(x => { bx._rev[x[0]] = k.split("|")[1]; })); }
-    const at = tid && bx._rev[tid];
-    if(!at) return null;
-    const t = new Date(sch); t.setHours(+at.slice(0, 2), +at.slice(3, 5), 0, 0);
-    if(t < sch) t.setDate(t.getDate() + 1);
-    const delay = d.e && d.p ? Math.max(0, new Date(d.e) - new Date(d.p)) : 0;
-    return {t:new Date(t.getTime() + delay), label:HUB.n, approx:delay > 0};
-  }
-
   function utRow(d){
     const shortDest = d.t.replace(/\s*\(.*?\)\s*/g, "").trim() || d.t;
     const meta = depMeta(d);
     if(!/^brommaplan$/i.test(shortDest)) meta.unshift(el("span", "", "mot " + shortDest));
-    return tripRow({dep:new Date(d.e), w:+d.from.w || 0, line:d.l, from:d.from.n, meta, arr:utArrive(d), onMap:() => openMap(d, d.from.n)});
+    return tripRow({dep:new Date(d.e), w:+d.from.w || 0, line:d.l, from:d.from.n, meta, ut:true, onMap:() => openMap(d, d.from.n)});
   }
   function hemRow(d){
     const w = walkHome(d.alight.id);
