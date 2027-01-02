@@ -146,6 +146,9 @@ ol.trips{list-style:none;margin:0;padding:0}
 .tr-l1 .badge{flex:none;font-size:.875rem;padding:2px 6px 0;min-width:2.5rem}
 .tr-l1 .badge.t{background:var(--ok)}
 .tr-l1 .badge.o{background:var(--muted)}
+/* Bussfärger: 176 och 177 alltid blå, övriga bussar röda */
+.badge.blue,.stop.reserve .badge.blue{background:var(--bus)}
+.badge.red,.stop.reserve .badge.red,.busmk span.red{background:#C8312B}
 .tr-l1 .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .tr-l2{display:flex;align-items:center;gap:6px;margin-top:2px;font-size:.8125rem;color:var(--muted);white-space:nowrap;overflow:hidden}
 .tr-l2 .tm{font-family:var(--f-mono);font-weight:700;color:var(--ink)}
@@ -605,6 +608,7 @@ ol.trips{list-style:none;margin:0;padding:0}
 
   // ---------- Rendera ----------
   function el(tag, cls, text){ const e = document.createElement(tag); if(cls) e.className = cls; if(text !== undefined) e.textContent = text; return e; }
+  const busCls = l => /^17[67]([A-Z]*)$/.test(l) ? "blue" : "red";
   const lineList = deps => [...new Set(deps.map(d => d.l))].sort((a,b) => a.localeCompare(b, "sv", {numeric:true})).join(" · ");
 
   function render(){
@@ -762,7 +766,7 @@ ol.trips{list-style:none;margin:0;padding:0}
     go.append(el("div", "tr-big", g.big), el("div", "tr-sub", g.sub));
     const mid = el("div", "tr-mid");
     const l1 = el("div", "tr-l1");
-    l1.append(el("span", "badge" + (o.lineCls ? " " + o.lineCls : ""), o.line || "–"), el("span", "nm", o.from));
+    l1.append(el("span", "badge " + (o.lineCls || busCls(o.line)), o.line || "–"), el("span", "nm", o.from));
     const l2 = el("div", "tr-l2");
     l2.append(el("span", "tm", hm(o.dep)));
     (o.meta || []).forEach(x => l2.append(x));
@@ -860,7 +864,7 @@ ol.trips{list-style:none;margin:0;padding:0}
   function renderRide(){
     const setup = ride.setup || !cfg.me;
     const title = $("rideTitle"); title.textContent = "";
-    title.append(el("span", "badge", ride.d.l), document.createTextNode("Brommaplan " + hm(new Date(ride.d.e))));
+    title.append(el("span", "badge " + busCls(ride.d.l), ride.d.l), document.createTextNode("Brommaplan " + hm(new Date(ride.d.e))));
     const info = $("rideInfo"); info.textContent = "";
     info.append(document.createTextNode("Upphämtning vid " + ride.d.alight.n + " " + (ride.pt.live ? "kl " : "ca kl ")));
     info.append(el("span", "ride-time", hm(ride.pt.t)));
@@ -968,7 +972,7 @@ ol.trips{list-style:none;margin:0;padding:0}
     store.set("map_used", "1");
     const title = $("mapTitle"); title.textContent = "";
     const shortDest = (d.t || "").replace(/\s*\(.*?\)\s*/g, "").trim() || d.t;
-    title.append(el("span", "badge", d.l), document.createTextNode(shortDest ? "mot " + shortDest : "Bussen"));
+    title.append(el("span", "badge " + busCls(d.l), d.l), document.createTextNode(shortDest ? "mot " + shortDest : "Bussen"));
     $("mapSub").textContent = "Avgår " + stopName + " " + hm(new Date(d.e)) + (d.alight ? " · framme " + d.alight.n + " " + hm(d.at) : "");
     mapInfo(["Letar efter bussen…"]);
     openDlg("map");
@@ -1006,7 +1010,7 @@ ol.trips{list-style:none;margin:0;padding:0}
       }
       const pos = [v.lat, v.lon];
       if(!my.bus){
-        my.bus = L.marker(pos, {icon:L.divIcon({className:"busmk", html:"<span>" + String(my.d.l).replace(/[^\w]/g, "") + "</span>", iconSize:[0, 0]}), zIndexOffset:1000}).addTo(my.map);
+        my.bus = L.marker(pos, {icon:L.divIcon({className:"busmk", html:"<span class=\"" + busCls(my.d.l) + "\">" + String(my.d.l).replace(/[^\w]/g, "") + "</span>", iconSize:[0, 0]}), zIndexOffset:1000}).addTo(my.map);
       } else my.bus.setLatLng(pos);
       if(!my.fitted){
         my.fitted = true;
